@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ArrayOfProfile>
+  <Profile>
+    <ProfileName>Star Wars: Battlefront II (2017)</ProfileName>
+    <Executeables>
+      <string>ws.main_win64_release_dll.exe</string>
+      <string>starwarsbattlefrontiimultiplayerbeta.exe</string>
+      <string>ws.main_win64_performance.exe</string>
+      <string>ws.main_win64_release.exe</string>
+      <string>ws.main_win64_debug.exe</string>
+      <string>ws.main_win64_retail.exe</string>
+      <string>ws.main_win64_debug_dll.exe</string>
+      <string>starwarsbattlefrontii.exe</string>
+      <string>ws.main_win64_final.exe</string>
+    </Executeables>
+    <Settings>
+      <ProfileSetting>
+        <SettingNameInfo>Enable Streamline override</SettingNameInfo>
+        <SettingID>283385350</SettingID>
+        <SettingValue>0</SettingValue>
+        <ValueType>Dword</ValueType>
+      </ProfileSetting>
+    </Settings>
+    <ExecutableFindFiles />
+  </Profile>
+</ArrayOfProfile>

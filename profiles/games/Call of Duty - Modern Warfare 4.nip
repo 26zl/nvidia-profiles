@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ArrayOfProfile>
+  <Profile>
+    <ProfileName>Call of Duty: Modern Warfare 4</ProfileName>
+    <Executeables>
+      <string>1-game_test.exe</string>
+      <string>1-game_test_clang.exe</string>
+      <string>cod.exe</string>
+      <string>sp26-cod.exe</string>
+      <string>4-game_profile_clang.exe</string>
+      <string>cod26-cod.exe</string>
+      <string>4-game_profile.exe</string>
+    </Executeables>
+    <Settings>
+      <ProfileSetting>
+        <SettingNameInfo>Texture filtering - LOD Bias</SettingNameInfo>
+        <SettingID>7573135</SettingID>
+        <SettingValue>0</SettingValue>
+        <ValueType>Dword</ValueType>
+      </ProfileSetting>
+    </Settings>
+    <ExecutableFindFiles>
+      <ExecutableFindFile Executable="1-game_test.exe" FindFile="cod26.txt" />
+      <ExecutableFindFile Executable="1-game_test_clang.exe" FindFile="cod26.txt" />
+      <ExecutableFindFile Executable="cod.exe" FindFile="cod26.txt" />
+      <ExecutableFindFile Executable="sp26-cod.exe" FindFile="cod26.txt" />
+      <ExecutableFindFile Executable="4-game_profile_clang.exe" FindFile="cod26.txt" />
+      <ExecutableFindFile Executable="cod26-cod.exe" FindFile="cod26.txt" />
+      <ExecutableFindFile Executable="4-game_profile.exe" FindFile="cod26.txt" />
+    </ExecutableFindFiles>
+  </Profile>
+</ArrayOfProfile>

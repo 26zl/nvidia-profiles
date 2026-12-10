@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ArrayOfProfile>
+  <Profile>
+    <ProfileName>Discord</ProfileName>
+    <Executeables>
+      <string>discord.exe</string>
+      <string>squirrel.exe</string>
+    </Executeables>
+    <Settings>
+      <ProfileSetting>
+        <SettingNameInfo>Enable Streamline override</SettingNameInfo>
+        <SettingID>283385350</SettingID>
+        <SettingValue>0</SettingValue>
+        <ValueType>Dword</ValueType>
+      </ProfileSetting>
+    </Settings>
+    <ExecutableFindFiles>
+      <ExecutableFindFile Executable="squirrel.exe" FindFile="discord.exe" />
+    </ExecutableFindFiles>
+  </Profile>
+</ArrayOfProfile>

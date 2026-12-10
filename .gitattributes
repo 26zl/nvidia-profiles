@@ -1,0 +1,6 @@
+# LF everywhere so blobs match what GitHub serves raw. Profile Inspector and
+# PowerShell read LF files fine.
+* text=auto eol=lf
+
+# Profile Inspector files are XML; this gives them XML highlighting on GitHub.
+*.nip text eol=lf linguist-language=XML

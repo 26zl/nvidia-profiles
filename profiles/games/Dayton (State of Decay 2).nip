@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ArrayOfProfile>
+  <Profile>
+    <ProfileName>Dayton (State of Decay 2)</ProfileName>
+    <Executeables>
+      <string>stateofdecay2-uwp64-shipping.exe</string>
+      <string>stateofdecay2.exe</string>
+      <string>stateofdecay2-win64-shipping.exe</string>
+      <string>microsoft.dayton_8wekyb3d8bbwe</string>
+      <string>stateofdecay2-win64-test.exe</string>
+    </Executeables>
+    <Settings>
+      <ProfileSetting>
+        <SettingNameInfo>Enable Streamline override</SettingNameInfo>
+        <SettingID>283385350</SettingID>
+        <SettingValue>0</SettingValue>
+        <ValueType>Dword</ValueType>
+      </ProfileSetting>
+    </Settings>
+    <ExecutableFindFiles />
+  </Profile>
+</ArrayOfProfile>
