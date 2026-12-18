@@ -50,6 +50,17 @@ public static class FakeDisplayQuery
         return (@($output | ForEach-Object { "$_" }) -join "`n")
     }
 
+    function Invoke-InstallerFromWeb {
+        # Runs install.ps1 as from GitHub with parameters, with $ProfileXml as the profiles there.
+        param([Parameter(Mandatory)] [string] $ProfileXml, [hashtable] $Parameters = @{})
+        $served = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.nip')
+        [System.IO.File]::WriteAllText($served, $ProfileXml)
+        Mock Invoke-WebRequest { param($Uri, $OutFile) Copy-Item -LiteralPath $served -Destination $OutFile }.GetNewClosure()
+        $script = [scriptblock]::Create([System.IO.File]::ReadAllText($Installer))
+        $output = & $script -InspectorPath $FakeExe @Parameters 3>&1 6>&1
+        return (@($output | ForEach-Object { "$_" }) -join "`n")
+    }
+
     function Get-ImportCount {
         if (-not (Test-Path -LiteralPath $env:FAKE_NPI_LOG)) {
             return 0
@@ -189,6 +200,15 @@ Describe 'install.ps1' {
 
         Invoke-Installer | Should -Match 'cap stays as it is'
         (Get-FakeDriverSetting -ProfileName 'Base Profile')['277041154'] | Should -Be '60'
+    }
+
+    It 'installs profiles that hold a single profile' {
+        # A fork that only changed the global profile.
+        $profiles = '<ArrayOfProfile><Profile><ProfileName>Base Profile</ProfileName><Executeables /><Settings>' +
+            (ConvertTo-SettingXml @{ 11041231 = 1 }) + '</Settings></Profile></ArrayOfProfile>'
+
+        Invoke-InstallerFromWeb -ProfileXml $profiles | Should -Match 'Done\. 1 profiles updated'
+        (Get-FakeDriverSetting -ProfileName 'Base Profile')['11041231'] | Should -Be '1'
     }
 
     It 'undo removes every setting it imported into a driver without custom settings' {

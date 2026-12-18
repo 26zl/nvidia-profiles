@@ -654,7 +654,8 @@ public static class NvidiaProfilesDisplayQuery
             Write-Status "Frame rate cap: $cap FPS ($capReason)."
         }
 
-        $wantedNodes = Get-ProfileNode -Document $wanted
+        # @(): Windows PowerShell 5.1 has no Count on the single node a file with one profile gives.
+        $wantedNodes = @(Get-ProfileNode -Document $wanted)
         $toImport = @($wantedNodes | Where-Object {
                 @(Get-ProfileDifference -Wanted $_ -Actual $currentTable[(Get-NodeText -Node $_ -XPath 'ProfileName')]).Count -gt 0
             })
