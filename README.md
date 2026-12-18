@@ -22,11 +22,12 @@ The script:
 
 Windows asks for administrator rights once, for the import. Profile Inspector is not signed, so the prompt shows an unknown publisher. A game that is already running uses the new settings the next time it starts.
 
-To see what would change without changing anything, or to choose the cap yourself:
+To see what would change without changing anything, to choose the cap yourself, or to install for a screen without G-SYNC:
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/26zl/nvidia-profiles/main/install.ps1))) -WhatIf
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/26zl/nvidia-profiles/main/install.ps1))) -FrameRateCap 141
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/26zl/nvidia-profiles/main/install.ps1))) -FrameRateCap 0 -NoVSync
 ```
 
 In a clone of this repository, `.\install.ps1` takes the same parameters and uses the local profile files.
@@ -55,8 +56,8 @@ Most other game profiles only hold the NVIDIA App's "Streamline override: off" a
 
 - It works with any NVIDIA graphics card on 64-bit Windows 10 or 11 with a recent driver. An older driver skips settings it does not know, and the script lists them.
 - DLSS needs an RTX card, frame generation an RTX 40 or 50 series card and multi frame generation an RTX 50. On other cards these settings do nothing.
-- The global setup expects a G-SYNC or G-SYNC Compatible monitor with G-SYNC turned on in the NVIDIA Control Panel. On a screen without variable refresh rate, install with `-FrameRateCap 0`.
-- Laptops work too. With Optimus the built-in screen is usually driven by the integrated GPU, so G-SYNC only works there in dGPU (MUX) mode or with Advanced Optimus. Without either, use `-FrameRateCap 0`. The competitive game profiles keep the GPU at full clocks, which costs battery.
+- The global setup expects a G-SYNC or G-SYNC Compatible monitor with G-SYNC turned on in the NVIDIA Control Panel. On a screen without variable refresh rate, install with `-FrameRateCap 0 -NoVSync`. That turns the cap off and leaves V-Sync to each game in every profile, because forced V-Sync without G-SYNC adds input lag, and stutter when the frame rate is under the refresh rate. Pass both on every install: a run without them sets the cap and forces V-Sync on again.
+- Laptops work too. With Optimus the built-in screen is usually driven by the integrated GPU, so G-SYNC only works there in dGPU (MUX) mode or with Advanced Optimus. Without either, use `-FrameRateCap 0 -NoVSync`. The competitive game profiles keep the GPU at full clocks, which costs battery.
 - The script prints the cap it picks. It goes by the fastest screen that is on and connected to the NVIDIA card, or by the fastest screen that is on when the NVIDIA card drives none. With several monitors it may not suit all of them; set it yourself with `-FrameRateCap`.
 - AMD and Intel graphics are not supported. The script stops on a PC without an NVIDIA card.
 

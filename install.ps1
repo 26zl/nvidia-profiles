@@ -29,11 +29,22 @@
     Global frame rate cap in FPS, instead of the automatic one. 0 turns the cap off, which
     suits a screen without G-SYNC or another variable refresh rate.
 
+.PARAMETER NoVSync
+    Does not force V-Sync on: every profile leaves it to the game, as the driver does by
+    default. Forced V-Sync goes with G-SYNC. On a screen without G-SYNC it adds input lag,
+    and stutter when the frame rate is under the refresh rate, so use this there together
+    with -FrameRateCap 0.
+
 .PARAMETER InspectorPath
     An nvidiaProfileInspector.exe, version 3.0.2.3 or newer, to use instead of the download.
 
 .EXAMPLE
     .\install.ps1 -WhatIf
+
+.EXAMPLE
+    .\install.ps1 -FrameRateCap 0 -NoVSync
+
+    For a screen without G-SYNC: no frame rate cap, and each game decides on V-Sync.
 
 .EXAMPLE
     .\install.ps1 -Undo
@@ -49,6 +60,8 @@ param(
     [switch] $Undo,
 
     [Nullable[int]] $FrameRateCap,
+
+    [switch] $NoVSync,
 
     [string] $InspectorPath
 )
@@ -87,6 +100,10 @@ param(
     $ResetListPath = Join-Path $DataDir 'undo-reset.txt'
     # Frame Rate Limiter V3 (0x10835002) and the copy the NVIDIA Control Panel shows (0x1083500A).
     $FrameRateKeys = @('277041154', '277041162')
+    # Vertical Sync (0x00A879CF), and its value "Use the 3D application setting" (0x60925292),
+    # which is the driver's default.
+    $VSyncKey = '11041231'
+    $VSyncByGame = '1620202130'
     # The NVIDIA App's DLSS model preset choice (0x00634291), which Profile Inspector cannot write.
     $ReadOnlyKeys = @('6505105')
     $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
@@ -639,6 +656,7 @@ public static class NvidiaProfilesDisplayQuery
             }
         }
         $capSettings = 0
+        $vsyncSettings = 0
         foreach ($setting in @($wanted.SelectNodes('/ArrayOfProfile/Profile/Settings/ProfileSetting'))) {
             $key = ConvertTo-SettingKey -Setting $setting
             $isGlobal = (Get-NodeText -Node $setting.ParentNode.ParentNode -XPath 'ProfileName') -eq 'Base Profile'
@@ -651,6 +669,12 @@ public static class NvidiaProfilesDisplayQuery
             }
             elseif ($isCap) {
                 $setting.SelectSingleNode('SettingValue').InnerText = [string]$cap
+            }
+            elseif ($NoVSync -and $key -eq $VSyncKey) {
+                # Written rather than left out, so that it also takes the forced V-Sync of an
+                # earlier install without -NoVSync off again.
+                $vsyncSettings++
+                $setting.SelectSingleNode('SettingValue').InnerText = $VSyncByGame
             }
         }
         if ($capSettings -eq 0) {
@@ -667,6 +691,12 @@ public static class NvidiaProfilesDisplayQuery
         }
         else {
             Write-Status "Frame rate cap: $cap FPS ($capReason)."
+        }
+        if ($NoVSync -and $vsyncSettings -eq 0) {
+            Write-Problem 'These profiles hold no V-Sync setting, so -NoVSync changes nothing.'
+        }
+        elseif ($NoVSync) {
+            Write-Status 'V-Sync: left to each game.'
         }
 
         # @(): Windows PowerShell 5.1 has no Count on the single node a file with one profile gives.

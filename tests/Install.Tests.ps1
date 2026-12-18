@@ -15,6 +15,9 @@ BeforeAll {
     # The profiles of a fork that only changed the global profile, and set no frame rate cap in it.
     $GlobalOnly = '<ArrayOfProfile><Profile><ProfileName>Base Profile</ProfileName><Executeables /><Settings>' +
         (ConvertTo-SettingXml @{ 11041231 = 1 }) + '</Settings></Profile></ArrayOfProfile>'
+    # Two values of the Vertical Sync setting (11041231): "Force on" and "Use the 3D application setting".
+    $VSyncForcedOn = '1199655232'
+    $VSyncByGame = '1620202130'
 
     # Stands in for the type install.ps1 compiles to ask Windows which screens are on.
     Add-Type -TypeDefinition @'
@@ -159,6 +162,39 @@ Describe 'install.ps1' {
     It 'turns the cap off with -FrameRateCap 0' {
         Invoke-Installer -Parameters @{ FrameRateCap = 0 } | Should -Match 'Frame rate cap: off'
         (Get-FakeDriverSetting -ProfileName 'Base Profile')['277041154'] | Should -Be '0'
+    }
+
+    It 'leaves V-Sync to each game with -NoVSync' {
+        $output = Invoke-Installer -Parameters @{ NoVSync = $true }
+
+        $output | Should -Match 'V-Sync: left to each game'
+        $base = Get-FakeDriverSetting -ProfileName 'Base Profile'
+        $base['11041231'] | Should -Be $VSyncByGame
+        (Get-FakeDriverSetting -ProfileName 'Counter-strike 2')['11041231'] | Should -Be $VSyncByGame
+        # The other settings come along as without the switch.
+        $base['277041154'] | Should -Be '140'
+    }
+
+    It 'takes forced V-Sync off again with -NoVSync after an install without it' {
+        Invoke-Installer | Should -Not -Match 'V-Sync'
+        (Get-FakeDriverSetting -ProfileName 'Counter-strike 2')['11041231'] | Should -Be $VSyncForcedOn
+
+        Invoke-Installer -Parameters @{ NoVSync = $true } | Should -Match 'Done\. \d+ profiles updated\.'
+
+        (Get-FakeDriverSetting -ProfileName 'Base Profile')['11041231'] | Should -Be $VSyncByGame
+        (Get-FakeDriverSetting -ProfileName 'Counter-strike 2')['11041231'] | Should -Be $VSyncByGame
+        Invoke-Installer -Parameters @{ NoVSync = $true } | Should -Match 'Nothing to do'
+    }
+
+    It 'says so when the profiles hold no V-Sync setting for -NoVSync to change' {
+        $profiles = '<ArrayOfProfile><Profile><ProfileName>Base Profile</ProfileName><Executeables /><Settings>' +
+            (ConvertTo-SettingXml @{ 8102046 = 1 }) + '</Settings></Profile></ArrayOfProfile>'
+
+        $output = Invoke-InstallerFromWeb -ProfileXml $profiles -Parameters @{ NoVSync = $true }
+
+        $output | Should -Match 'hold no V-Sync setting'
+        $output | Should -Not -Match 'V-Sync: left to each game'
+        (Get-FakeDriverSetting -ProfileName 'Base Profile')['8102046'] | Should -Be '1'
     }
 
     It 'takes the cap from the screens on the NVIDIA card, not from a faster screen on another card' {
