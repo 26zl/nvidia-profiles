@@ -9,6 +9,13 @@ BeforeDiscovery {
     $ScriptFiles = @(Get-ChildItem -LiteralPath $root -Recurse -File |
             Where-Object { $_.Extension -in '.ps1', '.cs' -and $_.FullName -notlike '*\.git\*' } |
             ForEach-Object { @{ Path = $_.FullName; Name = $_.FullName.Substring($root.Length + 1) } })
+    # The scripts with a help comment, each with the first line of its synopsis.
+    $HelpFiles = @(foreach ($file in $ScriptFiles) {
+            $synopsis = [regex]::Match([System.IO.File]::ReadAllText($file.Path), '(?m)^\.SYNOPSIS\r?\n\s*(\S.*?)\s*$')
+            if ($synopsis.Success) {
+                @{ Path = $file.Path; Name = $file.Name; Synopsis = $synopsis.Groups[1].Value }
+            }
+        })
 }
 
 BeforeAll {
@@ -99,5 +106,11 @@ Describe 'Scripts' {
         $errors = $null
         [void][System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$errors)
         $errors | Should -BeNullOrEmpty
+    }
+
+    It '<Name> shows its help with Get-Help' -ForEach $HelpFiles {
+        # Without a help text Get-Help shows the syntax instead, and it finds none in a help
+        # comment that starts on the line right under a "#Requires" line.
+        (Get-Help -Name $Path).Synopsis.Trim() | Should -Match ('^' + [regex]::Escape($Synopsis))
     }
 }

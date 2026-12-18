@@ -1,4 +1,5 @@
 #Requires -Version 5.1
+
 <#
 .SYNOPSIS
     Sets up a weekly scheduled task that backs up the NVIDIA profiles, or removes it.

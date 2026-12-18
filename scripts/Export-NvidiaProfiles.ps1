@@ -1,4 +1,5 @@
 #Requires -Version 5.1
+
 <#
 .SYNOPSIS
     Backs up every customized NVIDIA driver profile into this repository.

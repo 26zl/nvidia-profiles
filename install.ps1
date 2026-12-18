@@ -1,4 +1,5 @@
 #Requires -Version 5.1
+
 <#
 .SYNOPSIS
     Applies the NVIDIA driver profiles from this repository, or undoes that.
