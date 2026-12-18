@@ -12,6 +12,9 @@ BeforeAll {
     $IntegratedGpu = [pscustomobject]@{ PNPDeviceID = 'PCI\VEN_1002&DEV_13C0'; ConfigManagerErrorCode = 0; CurrentRefreshRate = $null }
     $IntegratedCard = '\\?\PCI#VEN_1002&DEV_13C0&SUBSYS_00000000&REV_C1#4&0&0041#{5b45201d-f2f2-4f3b-85bb-30ff1f953599}'
     $NvidiaCard = '\\?\PCI#VEN_10DE&DEV_2F04&SUBSYS_00000000&REV_A1#4&0&0009#{5b45201d-f2f2-4f3b-85bb-30ff1f953599}'
+    # The profiles of a fork that only changed the global profile, and set no frame rate cap in it.
+    $GlobalOnly = '<ArrayOfProfile><Profile><ProfileName>Base Profile</ProfileName><Executeables /><Settings>' +
+        (ConvertTo-SettingXml @{ 11041231 = 1 }) + '</Settings></Profile></ArrayOfProfile>'
 
     # Stands in for the type install.ps1 compiles to ask Windows which screens are on.
     Add-Type -TypeDefinition @'
@@ -55,7 +58,7 @@ public static class FakeDisplayQuery
         param([Parameter(Mandatory)] [string] $ProfileXml, [hashtable] $Parameters = @{})
         $served = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.nip')
         [System.IO.File]::WriteAllText($served, $ProfileXml)
-        Mock Invoke-WebRequest { param($Uri, $OutFile) Copy-Item -LiteralPath $served -Destination $OutFile }.GetNewClosure()
+        Mock Invoke-WebRequest { param($OutFile) Copy-Item -LiteralPath $served -Destination $OutFile }.GetNewClosure()
         $script = [scriptblock]::Create([System.IO.File]::ReadAllText($Installer))
         $output = & $script -InspectorPath $FakeExe @Parameters 3>&1 6>&1
         return (@($output | ForEach-Object { "$_" }) -join "`n")
@@ -203,12 +206,19 @@ Describe 'install.ps1' {
     }
 
     It 'installs profiles that hold a single profile' {
-        # A fork that only changed the global profile.
-        $profiles = '<ArrayOfProfile><Profile><ProfileName>Base Profile</ProfileName><Executeables /><Settings>' +
-            (ConvertTo-SettingXml @{ 11041231 = 1 }) + '</Settings></Profile></ArrayOfProfile>'
+        $output = Invoke-InstallerFromWeb -ProfileXml $GlobalOnly
 
-        Invoke-InstallerFromWeb -ProfileXml $profiles | Should -Match 'Done\. 1 profiles updated'
+        $output | Should -Match 'Done\. 1 profiles updated'
+        $output | Should -Not -Match 'Frame rate cap'
         (Get-FakeDriverSetting -ProfileName 'Base Profile')['11041231'] | Should -Be '1'
+    }
+
+    It 'says so when the profiles hold no frame rate cap for -FrameRateCap to change' {
+        $output = Invoke-InstallerFromWeb -ProfileXml $GlobalOnly -Parameters @{ FrameRateCap = 141 }
+
+        $output | Should -Match 'hold no global frame rate cap'
+        $output | Should -Not -Match 'Frame rate cap: 141'
+        (Get-FakeDriverSetting -ProfileName 'Base Profile').ContainsKey('277041154') | Should -BeFalse
     }
 
     It 'undo removes every setting it imported into a driver without custom settings' {

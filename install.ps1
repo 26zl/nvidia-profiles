@@ -634,17 +634,28 @@ public static class NvidiaProfilesDisplayQuery
                 $capReason = "97% of $([math]::Round($fastest.RefreshRate)) Hz, $($fastest.Description)"
             }
         }
+        $capSettings = 0
         foreach ($setting in @($wanted.SelectNodes('/ArrayOfProfile/Profile/Settings/ProfileSetting'))) {
             $key = ConvertTo-SettingKey -Setting $setting
             $isGlobal = (Get-NodeText -Node $setting.ParentNode.ParentNode -XPath 'ProfileName') -eq 'Base Profile'
-            if ($ReadOnlyKeys -contains $key -or ($isGlobal -and $FrameRateKeys -contains $key -and $null -eq $cap)) {
+            $isCap = $isGlobal -and $FrameRateKeys -contains $key
+            if ($isCap) {
+                $capSettings++
+            }
+            if ($ReadOnlyKeys -contains $key -or ($isCap -and $null -eq $cap)) {
                 [void]$setting.ParentNode.RemoveChild($setting)
             }
-            elseif ($isGlobal -and $FrameRateKeys -contains $key) {
+            elseif ($isCap) {
                 $setting.SelectSingleNode('SettingValue').InnerText = [string]$cap
             }
         }
-        if ($null -eq $cap) {
+        if ($capSettings -eq 0) {
+            # The profiles of a fork may come without a cap, and then there is none to adjust.
+            if ($null -ne $FrameRateCap) {
+                Write-Problem 'These profiles hold no global frame rate cap, so -FrameRateCap changes nothing.'
+            }
+        }
+        elseif ($null -eq $cap) {
             Write-Problem 'Could not read the refresh rate, so your frame rate cap stays as it is. Set one with -FrameRateCap.'
         }
         elseif ($cap -eq 0) {
