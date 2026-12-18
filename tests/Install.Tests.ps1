@@ -64,6 +64,20 @@ public static class FakeDisplayQuery
         return (@($output | ForEach-Object { "$_" }) -join "`n")
     }
 
+    function Invoke-InstallerWithoutImport {
+        # Runs install.ps1 with a Profile Inspector in $Directory that is gone by the time the
+        # import starts, which stands in for a declined administrator prompt.
+        param([Parameter(Mandatory)] [string] $Directory)
+        Copy-Item -LiteralPath (Split-Path -Parent $FakeExe) -Destination $Directory -Recurse
+        $exe = Join-Path $Directory 'nvidiaProfileInspector.exe'
+        Mock Copy-Item {
+            param($LiteralPath, $Destination)
+            Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination
+            Remove-Item -LiteralPath $exe
+        }.GetNewClosure() -ParameterFilter { "$Destination" -like '*backup-*.nip' }
+        & $Installer -InspectorPath $exe 6>$null
+    }
+
     function Get-ImportCount {
         if (-not (Test-Path -LiteralPath $env:FAKE_NPI_LOG)) {
             return 0
@@ -252,6 +266,30 @@ Describe 'install.ps1' {
         Format-Setting (Get-FakeDriverSetting -ProfileName 'Counter-strike 2') | Should -Be '11041231=0;1234=5'
         Get-FakeDriverProgram -ProfileName 'Counter-strike 2' | Should -Be @('cs2.exe')
         Format-Setting (Get-FakeDriverSetting -ProfileName 'Other Game') | Should -Be '42=1'
+    }
+
+    It 'keeps no undo record of an import that never started' {
+        { Invoke-InstallerWithoutImport -Directory (Join-Path $run 'inspector') } | Should -Throw
+
+        # The run got as far as the backup, and Profile Inspector was not started for the import.
+        @(Get-ChildItem -LiteralPath $DataDir -Filter 'backup-*.nip').Count | Should -Be 1
+        Get-ImportCount | Should -Be 0
+        Get-ChildItem -LiteralPath $DataDir -Filter 'undo*' | Should -BeNullOrEmpty
+    }
+
+    It 'puts an earlier undo record back when the import never started' {
+        New-Item -ItemType Directory -Path $DataDir | Out-Null
+        $undo = Join-Path $DataDir 'undo.nip'
+        $reset = Join-Path $DataDir 'undo-reset.txt'
+        [System.IO.File]::WriteAllText($undo, '<ArrayOfProfile />')
+        [System.IO.File]::WriteAllText($reset, 'Some Game')
+
+        { Invoke-InstallerWithoutImport -Directory (Join-Path $run 'inspector') } | Should -Throw
+
+        @(Get-ChildItem -LiteralPath $DataDir -Filter 'backup-*.nip').Count | Should -Be 1
+        Get-ImportCount | Should -Be 0
+        [System.IO.File]::ReadAllText($undo) | Should -BeExactly '<ArrayOfProfile />'
+        [System.IO.File]::ReadAllText($reset) | Should -BeExactly 'Some Game'
     }
 
     It 'reports settings the driver does not take' {

@@ -91,6 +91,8 @@ param(
     $ReadOnlyKeys = @('6505105')
     $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
     $Log = New-Object System.Collections.Generic.List[string]
+    # Whether Profile Inspector got going the last time Invoke-Inspector was called.
+    $Inspector = @{ Started = $false }
 
     if ($PSCommandPath) {
         $UndoCommand = "& '$($PSCommandPath.Replace("'", "''"))' -Undo"
@@ -464,8 +466,10 @@ public static class NvidiaProfilesDisplayQuery
             # Its manifest asks for administrator rights, which reading the driver does not need.
             $env:__COMPAT_LAYER = 'RunAsInvoker'
         }
+        $Inspector.Started = $false
         try {
             $process = [System.Diagnostics.Process]::Start($startInfo)
+            $Inspector.Started = $true
         }
         catch {
             $inner = $_.Exception
@@ -685,7 +689,8 @@ public static class NvidiaProfilesDisplayQuery
         Copy-Item -LiteralPath $currentPath -Destination $backupPath
         Write-Status "Your current settings are saved in $backupPath"
 
-        # Record each profile as it was before this script first changed it.
+        # Record each profile as it was before this script first changed it. The record is
+        # written before the import, so it is there even when the import is cut short.
         $recorded = Get-ProfileTable -Document $journal.Restore
         foreach ($name in $names) {
             if ($recorded.ContainsKey($name) -or $journal.Reset -contains $name) {
@@ -698,13 +703,37 @@ public static class NvidiaProfilesDisplayQuery
                 $journal.Reset.Add($name)
             }
         }
+        $recordBefore = @{}
+        foreach ($path in $UndoPath, $ResetListPath) {
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                $recordBefore[$path] = [System.IO.File]::ReadAllBytes($path)
+            }
+        }
         Save-UndoJournal -Journal $journal
 
         $importPath = Join-Path $WorkDir 'import.nip'
         Save-Nip -Document (ConvertTo-NipDocument -ProfileNode $toImport) -Path $importPath
         Write-Status 'Importing. Windows asks for administrator rights for this step.'
         $changed = $true
-        Invoke-Inspector -ExePath $exe -Arguments "-mergeImport -silent `"$importPath`"" -AsAdministrator
+        try {
+            Invoke-Inspector -ExePath $exe -Arguments "-mergeImport -silent `"$importPath`"" -AsAdministrator
+        }
+        catch {
+            if (-not $Inspector.Started) {
+                # Nothing was imported, as after a declined administrator prompt, so the record
+                # goes back to what it was. Otherwise a later install would not record the
+                # profiles as they are then, and -Undo would go back too far.
+                foreach ($path in $UndoPath, $ResetListPath) {
+                    if ($recordBefore.ContainsKey($path)) {
+                        [System.IO.File]::WriteAllBytes($path, $recordBefore[$path])
+                    }
+                    else {
+                        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+                    }
+                }
+            }
+            throw
+        }
 
         $after = Get-ProfileTable -Document (Export-DriverProfile -ExePath $exe -Destination (Join-Path $WorkDir 'after.nip'))
         $problems = 0
