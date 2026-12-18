@@ -57,7 +57,7 @@ Most other game profiles only hold the NVIDIA App's "Streamline override: off" a
 - DLSS needs an RTX card, frame generation an RTX 40 or 50 series card and multi frame generation an RTX 50. On other cards these settings do nothing.
 - The global setup expects a G-SYNC or G-SYNC Compatible monitor with G-SYNC turned on in the NVIDIA Control Panel. On a screen without variable refresh rate, install with `-FrameRateCap 0`.
 - Laptops work too. With Optimus the built-in screen is usually driven by the integrated GPU, so G-SYNC only works there in dGPU (MUX) mode or with Advanced Optimus. Without either, use `-FrameRateCap 0`. The competitive game profiles keep the GPU at full clocks, which costs battery.
-- The script prints the cap it picks. With several monitors it may not suit all of them; set it yourself with `-FrameRateCap`.
+- The script prints the cap it picks. It goes by the fastest screen that is on and connected to the NVIDIA card, or by the fastest screen that is on when the NVIDIA card drives none. With several monitors it may not suit all of them; set it yourself with `-FrameRateCap`.
 - AMD and Intel graphics are not supported. The script stops on a PC without an NVIDIA card.
 
 ## Without the script

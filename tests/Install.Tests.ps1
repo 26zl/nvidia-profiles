@@ -10,6 +10,22 @@ BeforeAll {
     Remove-Item -LiteralPath Env:\FAKE_NPI_EXPORT -ErrorAction SilentlyContinue
 
     $IntegratedGpu = [pscustomobject]@{ PNPDeviceID = 'PCI\VEN_1002&DEV_13C0'; ConfigManagerErrorCode = 0; CurrentRefreshRate = $null }
+    $IntegratedCard = '\\?\PCI#VEN_1002&DEV_13C0&SUBSYS_00000000&REV_C1#4&0&0041#{5b45201d-f2f2-4f3b-85bb-30ff1f953599}'
+    $NvidiaCard = '\\?\PCI#VEN_10DE&DEV_2F04&SUBSYS_00000000&REV_A1#4&0&0009#{5b45201d-f2f2-4f3b-85bb-30ff1f953599}'
+
+    # Stands in for the type install.ps1 compiles to ask Windows which screens are on.
+    Add-Type -TypeDefinition @'
+public static class FakeDisplayQuery
+{
+    public static string[] Displays;
+
+    public static string[] GetActiveDisplays()
+    {
+        if (Displays == null) { throw new System.InvalidOperationException("This session has no desktop."); }
+        return Displays;
+    }
+}
+'@
 
     function Set-VideoController {
         # Decides which graphics cards install.ps1 sees.
@@ -17,6 +33,15 @@ BeforeAll {
         param([object[]] $Controller)
         $fake = @($Controller)
         Mock Get-CimInstance { $fake }.GetNewClosure()
+    }
+
+    function Set-ActiveDisplay {
+        # Decides which screens install.ps1 sees as on, each as 'refresh rate|graphics card'.
+        # Without -Display, Windows cannot list them, as in a remote session.
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Only sets up a mock.')]
+        param([string[]] $Display)
+        [FakeDisplayQuery]::Displays = $Display
+        Mock Add-Type { [FakeDisplayQuery] } -ParameterFilter { $TypeDefinition }
     }
 
     function Invoke-Installer {
@@ -54,10 +79,12 @@ Describe 'install.ps1' {
         $env:FAKE_NPI_LOG = Join-Path $run 'calls.log'
         $env:FAKE_NPI_NOT_FOUND = '6505105'
         $env:FAKE_NPI_CONFLICTS = ''
+        # A "144 Hz" monitor runs at 143.972 Hz, which WMI reports as 143.
         Set-VideoController -Controller @(
             $IntegratedGpu
-            [pscustomobject]@{ PNPDeviceID = 'PCI\VEN_10DE&DEV_2F04'; ConfigManagerErrorCode = 0; CurrentRefreshRate = 144 }
+            [pscustomobject]@{ PNPDeviceID = 'PCI\VEN_10DE&DEV_2F04'; ConfigManagerErrorCode = 0; CurrentRefreshRate = 143 }
         )
+        Set-ActiveDisplay -Display "143.972|$NvidiaCard"
         Write-FakeDriver -Xml '<ArrayOfProfile><Profile Predefined="true"><ProfileName>Base Profile</ProfileName><Executeables /><Settings /></Profile></ArrayOfProfile>'
         $DataDir = Join-Path $env:LOCALAPPDATA 'nvidia-profiles'
     }
@@ -65,7 +92,7 @@ Describe 'install.ps1' {
     It 'imports the profiles and caps the frame rate at 97% of the refresh rate' {
         $output = Invoke-Installer
 
-        $output | Should -Match 'Frame rate cap: 140 FPS'
+        $output | Should -Match 'Frame rate cap: 140 FPS \(97% of 144 Hz, the fastest screen on the NVIDIA card\)'
         $output | Should -Match 'Done\. \d+ profiles updated\.'
         Get-ImportCount | Should -Be 1
         $base = Get-FakeDriverSetting -ProfileName 'Base Profile'
@@ -106,9 +133,55 @@ Describe 'install.ps1' {
         (Get-FakeDriverSetting -ProfileName 'Base Profile')['277041154'] | Should -Be '0'
     }
 
+    It 'takes the cap from the screens on the NVIDIA card, not from a faster screen on another card' {
+        # A laptop: its own 180 Hz panel hangs on the integrated GPU, the monitors on the NVIDIA card.
+        Set-ActiveDisplay -Display "180|$IntegratedCard", "59.951|$NvidiaCard", "143.972|$NvidiaCard"
+
+        Invoke-Installer | Should -Match 'Frame rate cap: 140 FPS'
+        (Get-FakeDriverSetting -ProfileName 'Base Profile')['277041154'] | Should -Be '140'
+    }
+
+    It 'ignores the refresh rate of a graphics card whose screens are off' {
+        # A docked laptop with its own panel off: WMI still reports the 180 Hz mode of that panel.
+        Set-VideoController -Controller @(
+            [pscustomobject]@{ PNPDeviceID = 'PCI\VEN_1002&DEV_13C0'; ConfigManagerErrorCode = 0; CurrentRefreshRate = 180 }
+            [pscustomobject]@{ PNPDeviceID = 'PCI\VEN_10DE&DEV_2F04'; ConfigManagerErrorCode = 0; CurrentRefreshRate = 143 }
+        )
+
+        Invoke-Installer | Should -Match 'Frame rate cap: 140 FPS'
+    }
+
+    It 'takes the cap from the fastest screen in use when the NVIDIA card drives none' {
+        Set-ActiveDisplay -Display "60|$IntegratedCard", "165.003|$IntegratedCard"
+
+        Invoke-Installer | Should -Match 'Frame rate cap: 160 FPS \(97% of 165 Hz, the highest refresh rate in use\)'
+    }
+
+    It 'asks WMI for the refresh rate when Windows cannot list the screens' {
+        # WMI still reports the 180 Hz mode of a laptop panel that is off.
+        Set-ActiveDisplay
+        Set-VideoController -Controller @(
+            [pscustomobject]@{ PNPDeviceID = 'PCI\VEN_1002&DEV_13C0'; ConfigManagerErrorCode = 0; CurrentRefreshRate = 180 }
+            [pscustomobject]@{ PNPDeviceID = 'PCI\VEN_10DE&DEV_2F04'; ConfigManagerErrorCode = 0; CurrentRefreshRate = 170 }
+        )
+
+        Invoke-Installer | Should -Match 'Frame rate cap: 165 FPS \(97% of 170 Hz, the fastest screen on the NVIDIA card\)'
+    }
+
+    It 'takes the cap from another graphics card when WMI has no refresh rate for the NVIDIA card' {
+        Set-ActiveDisplay
+        Set-VideoController -Controller @(
+            [pscustomobject]@{ PNPDeviceID = 'PCI\VEN_1002&DEV_13C0'; ConfigManagerErrorCode = 0; CurrentRefreshRate = 165 }
+            [pscustomobject]@{ PNPDeviceID = 'PCI\VEN_10DE&DEV_2F04'; ConfigManagerErrorCode = 0; CurrentRefreshRate = $null }
+        )
+
+        Invoke-Installer | Should -Match 'Frame rate cap: 160 FPS \(97% of 165 Hz, the highest refresh rate in use\)'
+    }
+
     It 'leaves the cap alone when no refresh rate can be read' {
         Write-FakeDriver -Xml ('<ArrayOfProfile><Profile Predefined="true"><ProfileName>Base Profile</ProfileName><Executeables /><Settings>' +
             (ConvertTo-SettingXml @{ 277041154 = 60 }) + '</Settings></Profile></ArrayOfProfile>')
+        Set-ActiveDisplay
         Set-VideoController -Controller @(
             $IntegratedGpu
             [pscustomobject]@{ PNPDeviceID = 'PCI\VEN_10DE&DEV_2F04'; ConfigManagerErrorCode = 0; CurrentRefreshRate = $null }

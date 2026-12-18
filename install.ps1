@@ -10,8 +10,8 @@
     Before the import the script:
       - downloads NVIDIA Profile Inspector 3.0.2.3 from its GitHub release and checks the
         SHA-256 hash of the download (not with -InspectorPath)
-      - sets the global frame rate cap to 97% of the highest refresh rate in use, which is
-        165 FPS at 170 Hz (or to -FrameRateCap)
+      - sets the global frame rate cap to 97% of the refresh rate of the fastest screen on
+        the NVIDIA card, which is 165 FPS at 170 Hz (or to -FrameRateCap)
       - skips the profiles that already have these settings
       - saves your current settings in %LOCALAPPDATA%\nvidia-profiles
 
@@ -269,14 +269,137 @@ param(
         }
     }
 
-    function Get-HighestRefreshRate {
-        $rates = @(Get-CimInstance -ClassName Win32_VideoController |
-                ForEach-Object { $_.CurrentRefreshRate } |
-                Where-Object { $_ -ge 24 -and $_ -le 1000 })
-        if ($rates.Count -eq 0) {
+    function Get-ActiveDisplay {
+        # Every screen that shows the desktop: its exact refresh rate, and whether the NVIDIA
+        # card drives it. Win32_VideoController cannot tell. It rounds 143.97 Hz down to 143,
+        # and it keeps reporting the last mode of a card whose screens are all off, such as
+        # the 180 Hz panel of a laptop that runs on a dock with its lid closed.
+        $definition = @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
+using System.Runtime.InteropServices;
+
+public static class NvidiaProfilesDisplayQuery
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct Luid { public uint Low; public int High; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Rational { public uint Numerator; public uint Denominator; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PathSource { public Luid AdapterId; public uint Id; public uint ModeIndex; public uint Status; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PathTarget
+    {
+        public Luid AdapterId; public uint Id; public uint ModeIndex;
+        public uint OutputTechnology; public uint Rotation; public uint Scaling;
+        public Rational RefreshRate; public uint ScanLineOrdering;
+        public int Available; public uint Status;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PathInfo { public PathSource Source; public PathTarget Target; public uint Flags; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ModeInfo { public uint Type; public uint Id; public Luid AdapterId; public long M0, M1, M2, M3, M4, M5; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct AdapterName
+    {
+        public uint Type; public uint Size; public Luid AdapterId; public uint Id;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DevicePath;
+    }
+
+    [DllImport("user32.dll")]
+    static extern int GetDisplayConfigBufferSizes(uint flags, out uint pathCount, out uint modeCount);
+
+    [DllImport("user32.dll")]
+    static extern int QueryDisplayConfig(uint flags, ref uint pathCount, [Out] PathInfo[] paths, ref uint modeCount, [Out] ModeInfo[] modes, IntPtr topology);
+
+    [DllImport("user32.dll")]
+    static extern int DisplayConfigGetDeviceInfo(ref AdapterName request);
+
+    // One line per screen that shows the desktop: "<refresh rate in Hz>|<device path of its graphics card>".
+    public static string[] GetActiveDisplays()
+    {
+        const uint OnlyActivePaths = 2;
+        const uint GetAdapterName = 4;
+        uint pathCount, modeCount;
+        int error = GetDisplayConfigBufferSizes(OnlyActivePaths, out pathCount, out modeCount);
+        if (error != 0) { throw new Win32Exception(error); }
+        PathInfo[] paths = new PathInfo[pathCount];
+        ModeInfo[] modes = new ModeInfo[modeCount];
+        error = QueryDisplayConfig(OnlyActivePaths, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero);
+        if (error != 0) { throw new Win32Exception(error); }
+
+        List<string> lines = new List<string>();
+        for (int i = 0; i < pathCount; i++)
+        {
+            Rational rate = paths[i].Target.RefreshRate;
+            if (rate.Denominator == 0) { continue; }
+            AdapterName name = new AdapterName();
+            name.Type = GetAdapterName;
+            name.Size = (uint)Marshal.SizeOf(typeof(AdapterName));
+            name.AdapterId = paths[i].Target.AdapterId;
+            string devicePath = DisplayConfigGetDeviceInfo(ref name) == 0 ? name.DevicePath : "";
+            double hertz = (double)rate.Numerator / rate.Denominator;
+            lines.Add(hertz.ToString("R", CultureInfo.InvariantCulture) + "|" + devicePath);
+        }
+        return lines.ToArray();
+    }
+}
+'@
+        $displays = New-Object System.Collections.Generic.List[object]
+        try {
+            $api = Add-Type -TypeDefinition $definition -PassThru | Where-Object { $_.IsPublic } | Select-Object -First 1
+            foreach ($line in $api::GetActiveDisplays()) {
+                $rate, $adapter = $line -split '\|', 2
+                $displays.Add([pscustomobject]@{
+                        RefreshRate = [double]::Parse($rate, [cultureinfo]::InvariantCulture)
+                        OnNvidia    = $adapter -like '*VEN_10DE*'
+                    })
+            }
+        }
+        catch {
+            # A remote session, or a PowerShell that may not compile code: WMI has to do.
+            Write-Verbose "Windows did not list the screens that are on: $_"
+            $displays.Clear()
+        }
+        return $displays.ToArray()
+    }
+
+    function Get-FastestDisplay {
+        # G-SYNC only works on a screen that the NVIDIA card drives, so those screens decide the
+        # cap. When it drives none, as on a laptop whose screens all hang on the integrated GPU,
+        # the fastest screen in use does.
+        $displays = @(Get-ActiveDisplay)
+        if ($displays.Count -eq 0) {
+            # WMI knows no screens, only the mode each graphics card set last.
+            $displays = @(Get-CimInstance -ClassName Win32_VideoController | ForEach-Object {
+                    [pscustomobject]@{
+                        RefreshRate = $_.CurrentRefreshRate
+                        OnNvidia    = "$($_.PNPDeviceID)" -like 'PCI\VEN_10DE*'
+                    }
+                })
+        }
+        $displays = @($displays | Where-Object { $_.RefreshRate -ge 24 -and $_.RefreshRate -le 1000 })
+        $description = 'the highest refresh rate in use'
+        $onNvidia = @($displays | Where-Object { $_.OnNvidia })
+        if ($onNvidia.Count -gt 0) {
+            $displays = $onNvidia
+            $description = 'the fastest screen on the NVIDIA card'
+        }
+        if ($displays.Count -eq 0) {
             return $null
         }
-        return [int]($rates | Measure-Object -Maximum).Maximum
+        return [pscustomobject]@{
+            RefreshRate = [double]($displays | Measure-Object -Property RefreshRate -Maximum).Maximum
+            Description = $description
+        }
     }
 
     function Resolve-Inspector {
@@ -504,11 +627,11 @@ param(
             $capReason = 'from -FrameRateCap'
         }
         else {
-            $hz = Get-HighestRefreshRate
+            $fastest = Get-FastestDisplay
             $cap = $null
-            if ($hz) {
-                $cap = [int][math]::Round($hz * 0.97)
-                $capReason = "97% of $hz Hz, the highest refresh rate in use"
+            if ($fastest) {
+                $cap = [int][math]::Round($fastest.RefreshRate * 0.97)
+                $capReason = "97% of $([math]::Round($fastest.RefreshRate)) Hz, $($fastest.Description)"
             }
         }
         foreach ($setting in @($wanted.SelectNodes('/ArrayOfProfile/Profile/Settings/ProfileSetting'))) {
