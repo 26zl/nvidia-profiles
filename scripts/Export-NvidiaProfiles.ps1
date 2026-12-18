@@ -29,7 +29,8 @@
 .PARAMETER InspectorPath
     Full path to nvidiaProfileInspector.exe. By default the script uses the winget
     install (Orbmu2k.nvidiaProfileInspector), then nvidiaProfileInspector.exe or nvpi.exe
-    from PATH, then the copy that install.ps1 downloads.
+    from PATH, then the copy that install.ps1 downloads. It passes over a copy in a folder
+    it may not write to, because Profile Inspector writes its export next to itself.
 
 .PARAMETER Commit
     Commit profiles/ and SETTINGS.md with git. Then push, when the branch has an upstream
@@ -99,47 +100,73 @@ function Resolve-LinkTarget {
     return (Resolve-Path -LiteralPath $target).ProviderPath
 }
 
+function Test-WritableFolder {
+    param([Parameter(Mandatory)] [string] $Path)
+
+    $probe = Join-Path $Path ([System.IO.Path]::GetRandomFileName())
+    try {
+        [System.IO.File]::WriteAllBytes($probe, [byte[]]@())
+        Remove-Item -LiteralPath $probe -Force
+        return $true
+    }
+    catch {
+        return $false
+    }
+}
+
 function Find-ProfileInspector {
     param([string] $Path)
 
+    $candidates = New-Object System.Collections.Generic.List[string]
     if ($Path) {
         if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
             throw "NVIDIA Profile Inspector was not found at '$Path'."
         }
-        return (Resolve-LinkTarget -Path (Resolve-Path -LiteralPath $Path).ProviderPath)
+        $candidates.Add((Resolve-LinkTarget -Path (Resolve-Path -LiteralPath $Path).ProviderPath))
     }
+    else {
+        $wingetPackages = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
+        if (Test-Path -LiteralPath $wingetPackages) {
+            Get-ChildItem -LiteralPath $wingetPackages -Directory -Filter 'Orbmu2k.nvidiaProfileInspector*' |
+                ForEach-Object { Join-Path $_.FullName 'nvidiaProfileInspector.exe' } |
+                Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+                ForEach-Object { $candidates.Add($_) }
+        }
 
-    $wingetPackages = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
-    if (Test-Path -LiteralPath $wingetPackages) {
-        $found = Get-ChildItem -LiteralPath $wingetPackages -Directory -Filter 'Orbmu2k.nvidiaProfileInspector*' |
-            ForEach-Object { Join-Path $_.FullName 'nvidiaProfileInspector.exe' } |
-            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
-            Select-Object -First 1
-        if ($found) {
-            return $found
+        foreach ($name in 'nvidiaProfileInspector.exe', 'nvpi.exe') {
+            $command = Get-Command -Name $name -CommandType Application -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if ($command) {
+                $candidates.Add((Resolve-LinkTarget -Path $command.Source))
+            }
+        }
+
+        $installerCopy = Join-Path $env:LOCALAPPDATA 'nvidia-profiles\tools'
+        if (Test-Path -LiteralPath $installerCopy) {
+            $found = Get-ChildItem -LiteralPath $installerCopy -Recurse -File -Filter 'nvidiaProfileInspector.exe' |
+                Sort-Object -Property { $_.VersionInfo.FileMajorPart }, { $_.VersionInfo.FileMinorPart },
+                    { $_.VersionInfo.FileBuildPart }, { $_.VersionInfo.FilePrivatePart } -Descending |
+                Select-Object -First 1
+            if ($found) {
+                $candidates.Add($found.FullName)
+            }
+        }
+
+        if ($candidates.Count -eq 0) {
+            throw 'NVIDIA Profile Inspector was not found. Install it with: winget install --id Orbmu2k.nvidiaProfileInspector --exact'
         }
     }
 
-    foreach ($name in 'nvidiaProfileInspector.exe', 'nvpi.exe') {
-        $command = Get-Command -Name $name -CommandType Application -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-        if ($command) {
-            return (Resolve-LinkTarget -Path $command.Source)
+    # Profile Inspector writes its export next to its executable. Where it may not, it shows an
+    # error box and waits for an answer, which nobody gives in a scheduled task.
+    foreach ($candidate in $candidates) {
+        if (Test-WritableFolder -Path (Split-Path -Parent $candidate)) {
+            return $candidate
         }
     }
-
-    $installerCopy = Join-Path $env:LOCALAPPDATA 'nvidia-profiles\tools'
-    if (Test-Path -LiteralPath $installerCopy) {
-        $found = Get-ChildItem -LiteralPath $installerCopy -Recurse -File -Filter 'nvidiaProfileInspector.exe' |
-            Sort-Object -Property { $_.VersionInfo.FileMajorPart }, { $_.VersionInfo.FileMinorPart },
-                { $_.VersionInfo.FileBuildPart }, { $_.VersionInfo.FilePrivatePart } -Descending |
-            Select-Object -First 1
-        if ($found) {
-            return $found.FullName
-        }
-    }
-
-    throw 'NVIDIA Profile Inspector was not found. Install it with: winget install --id Orbmu2k.nvidiaProfileInspector --exact'
+    throw ("NVIDIA Profile Inspector writes its export next to its executable, and '$(Split-Path -Parent $candidates[0])' " +
+        'is not writable without administrator rights, as with a winget install for all users. Copy that folder to a ' +
+        'place you can write to and pass the copy with -InspectorPath, or run this script from an elevated terminal.')
 }
 
 function Invoke-ProfileInspector {
@@ -186,9 +213,7 @@ function Export-CustomizedProfile {
         Sort-Object -Property LastWriteTime -Descending |
         Select-Object -First 1
     if (-not $export) {
-        throw ("NVIDIA Profile Inspector finished, but no CustomProfiles_*.nip appeared in '$exeDir'. " +
-            'It writes the export next to its executable, so that folder must be writable without ' +
-            'administrator rights, as with the winget install. Otherwise run the script from an elevated terminal.')
+        throw "NVIDIA Profile Inspector finished, but no CustomProfiles_*.nip appeared in '$exeDir', where it writes its export."
     }
 
     $target = Join-Path $Destination $export.Name

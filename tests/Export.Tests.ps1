@@ -31,6 +31,20 @@ BeforeAll {
         [System.IO.File]::WriteAllText($env:FAKE_NPI_EXPORT, $text, (New-Object System.Text.UTF8Encoding $true))
     }
 
+    function New-LockedInspector {
+        # A copy of the fake Profile Inspector in a folder where this account may not create
+        # files, like a winget install for all users seen from a terminal that is not elevated.
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Only builds a folder for a test.')]
+        param()
+        $directory = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        Copy-Item -LiteralPath (Split-Path -Parent $FakeExe) -Destination $directory -Recurse
+        $account = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl = Get-Acl -LiteralPath $directory
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule $account, 'CreateFiles', 'Deny'))
+        Set-Acl -LiteralPath $directory -AclObject $acl
+        return (Join-Path $directory 'nvidiaProfileInspector.exe')
+    }
+
     function Get-FileHashTable {
         param([string] $Root)
         $table = @{}
@@ -87,5 +101,33 @@ Describe 'Export-NvidiaProfiles.ps1' {
 
         Test-Path -LiteralPath (Join-Path $copy 'profiles\games\Valheim.nip') | Should -BeFalse
         Get-Content -LiteralPath (Join-Path $copy 'profiles\all-profiles.nip') -Raw | Should -Not -Match 'Valheim'
+    }
+
+    It 'stops before it starts a Profile Inspector that it may not write next to' {
+        Write-InspectorExport
+
+        { & $exporter -InspectorPath (New-LockedInspector) 6>$null } | Should -Throw '*writes its export next to its executable*'
+    }
+
+    It 'passes over a Profile Inspector in PATH that it may not write next to' {
+        Write-InspectorExport -Without 'Valheim'
+        $savedPath = $env:PATH
+        $savedLocalAppData = $env:LOCALAPPDATA
+        try {
+            $env:PATH = Split-Path -Parent (New-LockedInspector)
+            $env:LOCALAPPDATA = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            # The copy that install.ps1 downloads.
+            $tools = Join-Path $env:LOCALAPPDATA 'nvidia-profiles\tools'
+            New-Item -ItemType Directory -Path $tools | Out-Null
+            Copy-Item -LiteralPath (Split-Path -Parent $FakeExe) -Destination (Join-Path $tools 'nvidiaProfileInspector-3.0.2.3') -Recurse
+
+            & $exporter -AllowRemoval 6>$null
+        }
+        finally {
+            $env:PATH = $savedPath
+            $env:LOCALAPPDATA = $savedLocalAppData
+        }
+
+        Test-Path -LiteralPath (Join-Path $copy 'profiles\games\Valheim.nip') | Should -BeFalse
     }
 }
