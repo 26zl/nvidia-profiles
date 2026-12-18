@@ -37,7 +37,7 @@ In a clone of this repository, `.\install.ps1` takes the same parameters and use
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/26zl/nvidia-profiles/main/install.ps1))) -Undo
 ```
 
-Every profile the script changed goes back to how it was before the first install. Profiles it created stay, without settings. Profile Inspector cannot write the NVIDIA App's DLSS model preset choice, so if you had picked one, pick it again in the NVIDIA App. The backup from step 3 and a log of each run are in `%LOCALAPPDATA%\nvidia-profiles`.
+Every profile the script changed goes back to how it was before the first install. Profiles it created stay, without settings. Profile Inspector cannot write the NVIDIA App's DLSS model preset choice, so if you had picked one, pick it again in the NVIDIA App. The backup from step 3 and a log of each import and undo are in `%LOCALAPPDATA%\nvidia-profiles`.
 
 ## What the settings do
 
