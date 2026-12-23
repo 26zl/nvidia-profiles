@@ -95,9 +95,10 @@ public static class FakeDisplayQuery
         New-Item -ItemType Directory -Path $ToolDirectory -Force | Out-Null
         Copy-Item -LiteralPath $FakeExe -Destination $ToolDirectory
         Set-Content -LiteralPath (Join-Path $ToolDirectory 'nvidiaProfileInspector.exe.config') -Value '<configuration />'
+        Set-Content -LiteralPath (Join-Path $ToolDirectory 'nvidiaProfileInspector.pdb') -Value 'symbols'
         Set-Content -LiteralPath (Join-Path $ToolDirectory 'Reference.xml') -Value '<Settings />'
         $text = [System.IO.File]::ReadAllText($Installer)
-        foreach ($name in 'nvidiaProfileInspector.exe', 'nvidiaProfileInspector.exe.config', 'Reference.xml') {
+        foreach ($name in 'nvidiaProfileInspector.exe', 'nvidiaProfileInspector.exe.config', 'nvidiaProfileInspector.pdb', 'Reference.xml') {
             $hash = (Get-FileHash -LiteralPath (Join-Path $ToolDirectory $name) -Algorithm SHA256).Hash
             $text = $text -replace ("('" + [regex]::Escape($name) + "'\s*=\s*)'[0-9A-F]{64}'"), ('${1}''' + $hash + '''')
         }
@@ -378,6 +379,21 @@ Describe 'install.ps1' {
         Mock Invoke-WebRequest { param($OutFile) Set-Content -LiteralPath $OutFile -Value 'not the release' }
 
         { & ([scriptblock]::Create([System.IO.File]::ReadAllText($Installer))) } | Should -Throw '*does not have the expected SHA-256*'
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { $Uri -like '*nvidiaProfileInspector.zip' }
+        Test-Path -LiteralPath $env:FAKE_NPI_LOG | Should -BeFalse
+    }
+
+    It 'downloads Profile Inspector again when another file lies beside it' -TestCases @(
+        @{ Extra = 'nvapi64.dll' }
+        @{ Extra = 'CustomSettingNames.xml' }
+    ) {
+        param($Extra)
+        $tools = Join-Path $env:LOCALAPPDATA 'nvidia-profiles\tools\nvidiaProfileInspector-3.0.2.3'
+        $installerText = Install-CachedInspector -ToolDirectory $tools
+        Set-Content -LiteralPath (Join-Path $tools $Extra) -Value 'planted'
+        Mock Invoke-WebRequest { param($OutFile) Set-Content -LiteralPath $OutFile -Value 'not the release' }
+
+        { & ([scriptblock]::Create($installerText)) } | Should -Throw '*does not have the expected SHA-256*'
         Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { $Uri -like '*nvidiaProfileInspector.zip' }
         Test-Path -LiteralPath $env:FAKE_NPI_LOG | Should -BeFalse
     }

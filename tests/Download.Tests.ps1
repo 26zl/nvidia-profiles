@@ -20,12 +20,12 @@ Describe 'NVIDIA Profile Inspector download' -Tag 'Network' {
         }
         $actual | Should -Be $expected
 
-        # The files run with administrator rights are checked again on every run.
+        # Every run checks that these files, and no others, lie in the folder of the program.
         $extracted = Join-Path $TestDrive 'extracted'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extracted)
-        $pinned = [regex]::Matches($text, "'(nvidiaProfileInspector\.exe(?:\.config)?|Reference\.xml)'\s*=\s*'([0-9A-F]{64})'")
-        $pinned.Count | Should -Be 3
+        $pinned = [regex]::Matches($text, "'(nvidiaProfileInspector\.(?:exe|exe\.config|pdb)|Reference\.xml)'\s*=\s*'([0-9A-F]{64})'")
+        $pinned.Count | Should -Be @(Get-ChildItem -LiteralPath $extracted -Recurse -Force).Count
         foreach ($entry in $pinned) {
             (Get-FileHash -LiteralPath (Join-Path $extracted $entry.Groups[1].Value) -Algorithm SHA256).Hash | Should -Be $entry.Groups[2].Value
         }
