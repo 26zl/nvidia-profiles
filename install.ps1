@@ -96,6 +96,15 @@ param(
     $InspectorVersion = [version]'3.0.2.3'
     $InspectorZipUrl = "https://github.com/Orbmu2k/nvidiaProfileInspector/releases/download/v$InspectorVersion/nvidiaProfileInspector.zip"
     $InspectorZipSha256 = 'E2D12F0956377EFD0021BF5B1F63E5B05ECD6732A311274DB679DBE598AD4E61'
+    # The files of that download. The import runs the program with administrator rights from a folder
+    # every process of this user can write to, and Windows takes a DLL beside a program before its own,
+    # so each run checks that these files, and no others, are there.
+    $InspectorFileSha256 = [ordered]@{
+        'nvidiaProfileInspector.exe'        = '355E491AA6C9956BED62204533E6B2FD750D4283D118713826F724EA6BC5CD9D'
+        'nvidiaProfileInspector.exe.config' = '051099983B896673909E01A1F631B6652ABB88DA95C9F06F3EFEF4BE033091FA'
+        'nvidiaProfileInspector.pdb'        = '555B6EF1390C53F8076FDF82160DB7DDAAA02C5536D0540315F2F1824E967DA9'
+        'Reference.xml'                     = '0EA7B055AEE5C543047243D2DD7ABDD1B8C6D96F5D2B7BB5FE17BE8130E005EF'
+    }
     $DataDir = Join-Path $env:LOCALAPPDATA 'nvidia-profiles'
     $UndoPath = Join-Path $DataDir 'undo.nip'
     $ResetListPath = Join-Path $DataDir 'undo-reset.txt'
@@ -266,6 +275,17 @@ param(
             $stream.Dispose()
             $sha.Dispose()
         }
+    }
+
+    function Test-InspectorCopy {
+        param([Parameter(Mandatory)] [string] $Directory)
+        foreach ($name in $InspectorFileSha256.Keys) {
+            $file = Join-Path $Directory $name
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileSha256 -Path $file) -ne $InspectorFileSha256[$name]) {
+                return $false
+            }
+        }
+        return (@(Get-ChildItem -LiteralPath $Directory -Force).Count -eq $InspectorFileSha256.Count)
     }
 
     function Get-FileVersion {
@@ -440,7 +460,8 @@ public static class NvidiaProfilesDisplayQuery
 
         $toolDir = Join-Path $DataDir "tools\nvidiaProfileInspector-$InspectorVersion"
         $exe = Join-Path $toolDir 'nvidiaProfileInspector.exe'
-        if ((Test-Path -LiteralPath $exe -PathType Leaf) -and (Get-FileVersion -Path $exe) -eq $InspectorVersion) {
+        if ((Test-Path -LiteralPath $exe -PathType Leaf) -and (Get-FileVersion -Path $exe) -eq $InspectorVersion -and
+            (Test-InspectorCopy -Directory $toolDir)) {
             return $exe
         }
 
@@ -464,6 +485,9 @@ public static class NvidiaProfilesDisplayQuery
         }
         New-Item -ItemType Directory -Path (Split-Path -Parent $toolDir) -Force | Out-Null
         Copy-Item -LiteralPath $found.DirectoryName -Destination $toolDir -Recurse
+        if (-not (Test-InspectorCopy -Directory $toolDir)) {
+            throw 'The files of the NVIDIA Profile Inspector download do not match the hashes in install.ps1, so they were not used.'
+        }
         return $exe
     }
 

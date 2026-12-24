@@ -15,7 +15,7 @@ irm https://raw.githubusercontent.com/26zl/nvidia-profiles/main/install.ps1 | ie
 The script:
 
 1. checks that the PC has an NVIDIA graphics card
-2. downloads NVIDIA Profile Inspector 3.0.2.3 from its GitHub release and checks the file's SHA-256 hash
+2. downloads NVIDIA Profile Inspector 3.0.2.3 from its GitHub release and checks the file's SHA-256 hash (the import runs it with administrator rights, so every run checks the saved copy again, and that no other file lies beside it)
 3. saves your current driver settings in `%LOCALAPPDATA%\nvidia-profiles`
 4. sets the frame rate cap to 97% of your refresh rate (165 FPS at 170 Hz, 140 FPS at 144 Hz)
 5. imports the profiles that differ from what your driver already has, and leaves all other settings alone

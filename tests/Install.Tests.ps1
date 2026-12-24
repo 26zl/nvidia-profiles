@@ -88,6 +88,23 @@ public static class FakeDisplayQuery
         return @(Get-Content -LiteralPath $env:FAKE_NPI_LOG | Where-Object { $_ -match 'Import' }).Count
     }
 
+    function Install-CachedInspector {
+        # Puts the fake Profile Inspector where install.ps1 keeps its download, with stand-ins for the
+        # other pinned files, and returns install.ps1 with the pinned hashes of those files.
+        param([Parameter(Mandatory)] [string] $ToolDirectory)
+        New-Item -ItemType Directory -Path $ToolDirectory -Force | Out-Null
+        Copy-Item -LiteralPath $FakeExe -Destination $ToolDirectory
+        Set-Content -LiteralPath (Join-Path $ToolDirectory 'nvidiaProfileInspector.exe.config') -Value '<configuration />'
+        Set-Content -LiteralPath (Join-Path $ToolDirectory 'nvidiaProfileInspector.pdb') -Value 'symbols'
+        Set-Content -LiteralPath (Join-Path $ToolDirectory 'Reference.xml') -Value '<Settings />'
+        $text = [System.IO.File]::ReadAllText($Installer)
+        foreach ($name in 'nvidiaProfileInspector.exe', 'nvidiaProfileInspector.exe.config', 'nvidiaProfileInspector.pdb', 'Reference.xml') {
+            $hash = (Get-FileHash -LiteralPath (Join-Path $ToolDirectory $name) -Algorithm SHA256).Hash
+            $text = $text -replace ("('" + [regex]::Escape($name) + "'\s*=\s*)'[0-9A-F]{64}'"), ('${1}''' + $hash + '''')
+        }
+        return $text
+    }
+
     function Format-Setting {
         param([hashtable] $Setting)
         return (($Setting.GetEnumerator() | Sort-Object -Property Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ';')
@@ -355,10 +372,35 @@ Describe 'install.ps1' {
         { & $Installer -InspectorPath $unknown } | Should -Throw '*is not NVIDIA Profile Inspector 3.0.2.3 or newer*'
     }
 
-    It 'works when piped from irm to iex' {
+    It 'downloads Profile Inspector again when the copy in the tools folder is not the pinned one' {
         $tools = Join-Path $env:LOCALAPPDATA 'nvidia-profiles\tools\nvidiaProfileInspector-3.0.2.3'
         New-Item -ItemType Directory -Path $tools | Out-Null
         Copy-Item -LiteralPath $FakeExe -Destination $tools
+        Mock Invoke-WebRequest { param($OutFile) Set-Content -LiteralPath $OutFile -Value 'not the release' }
+
+        { & ([scriptblock]::Create([System.IO.File]::ReadAllText($Installer))) } | Should -Throw '*does not have the expected SHA-256*'
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { $Uri -like '*nvidiaProfileInspector.zip' }
+        Test-Path -LiteralPath $env:FAKE_NPI_LOG | Should -BeFalse
+    }
+
+    It 'downloads Profile Inspector again when another file lies beside it' -TestCases @(
+        @{ Extra = 'nvapi64.dll' }
+        @{ Extra = 'CustomSettingNames.xml' }
+    ) {
+        param($Extra)
+        $tools = Join-Path $env:LOCALAPPDATA 'nvidia-profiles\tools\nvidiaProfileInspector-3.0.2.3'
+        $installerText = Install-CachedInspector -ToolDirectory $tools
+        Set-Content -LiteralPath (Join-Path $tools $Extra) -Value 'planted'
+        Mock Invoke-WebRequest { param($OutFile) Set-Content -LiteralPath $OutFile -Value 'not the release' }
+
+        { & ([scriptblock]::Create($installerText)) } | Should -Throw '*does not have the expected SHA-256*'
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { $Uri -like '*nvidiaProfileInspector.zip' }
+        Test-Path -LiteralPath $env:FAKE_NPI_LOG | Should -BeFalse
+    }
+
+    It 'works when piped from irm to iex' {
+        $tools = Join-Path $env:LOCALAPPDATA 'nvidia-profiles\tools\nvidiaProfileInspector-3.0.2.3'
+        $installerText = Install-CachedInspector -ToolDirectory $tools
         $profiles = Join-Path (Split-Path -Parent $Installer) 'profiles\all-profiles.nip'
         Mock Invoke-WebRequest {
             param($Uri, $OutFile)
@@ -366,7 +408,7 @@ Describe 'install.ps1' {
             Copy-Item -LiteralPath $profiles -Destination $OutFile
         }.GetNewClosure()
 
-        $output = @(Invoke-Expression ([System.IO.File]::ReadAllText($Installer)) 3>&1 6>&1 | ForEach-Object { "$_" }) -join "`n"
+        $output = @(Invoke-Expression $installerText 3>&1 6>&1 | ForEach-Object { "$_" }) -join "`n"
 
         $output | Should -Match 'Done\. \d+ profiles updated'
         $output | Should -Match ([regex]::Escape('To undo: & ([scriptblock]::Create((irm https://raw.githubusercontent.com/26zl/nvidia-profiles/main/install.ps1))) -Undo'))
